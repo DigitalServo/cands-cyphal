@@ -13,5 +13,5 @@ pub use interface::{CANInterface, RX_COMPLETE_FIFO_SIZE};
 #[cfg(feature="async")]
 pub use interface::{AsyncCANInterface, ConnectionState, Reading};
 
-mod special_instructions;
-pub use special_instructions::digitalservo;
+mod vendors;
+pub use vendors::digitalservo;
