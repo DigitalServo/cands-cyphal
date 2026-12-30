@@ -1,13 +1,11 @@
-
-#[cfg(any(feature="usb-ftdi", feature="raspberrypi", feature="raspberrypi_cm"))]
 use std::{thread, time};
 
-#[cfg(any(feature="usb-ftdi", feature="raspberrypi", feature="raspberrypi_cm"))]
 use cands_presentation::cyphal::digitalservo::dictionary::DigitalServoPrimitiveData;
 
-#[cfg(any(feature="usb-ftdi", feature="raspberrypi", feature="raspberrypi_cm"))]
-impl crate::CANInterface {
-    pub fn drive_enable(&mut self, channel: u8) -> Result<(), Box<dyn std::error::Error>> {
+use crate::{CANInterface, Error, Result, TCAN455xDriver};
+
+impl<D: TCAN455xDriver> CANInterface<D> {
+    pub fn drive_enable(&mut self, channel: u8) -> Result<()> {
 
         self.send_digitalservo_set_value(channel, "cmdval", &[0.0])?;
         thread::sleep(time::Duration::from_millis(50));
@@ -21,7 +19,10 @@ impl crate::CANInterface {
         Ok(())
     }
 
-    pub fn drive_disable(&mut self, channel: u8) -> Result<(), Box<dyn std::error::Error>> {
+    pub fn drive_disable(&mut self, channel: u8) -> Result<()> {
+
+        // Stopping must not be delayed by surplus results of the previous request.
+        self.set_value_in_advance(channel, "drive", &[false])?;
 
         self.send_digitalservo_set_value(channel, "drive", &[false])?;
         thread::sleep(time::Duration::from_millis(100));
@@ -36,7 +37,7 @@ impl crate::CANInterface {
     }
 
 
-    pub fn drive_enable_all(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+    pub fn drive_enable_all(&mut self) -> Result<()> {
 
         self.send_digitalservo_message("cmdval", &[0.0])?;
         thread::sleep(time::Duration::from_millis(50));
@@ -50,7 +51,7 @@ impl crate::CANInterface {
         Ok(())
     }
 
-    pub fn drive_disable_all(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+    pub fn drive_disable_all(&mut self) -> Result<()> {
 
         self.send_digitalservo_message("drive", &[false])?;
         thread::sleep(time::Duration::from_millis(50));
@@ -64,67 +65,40 @@ impl crate::CANInterface {
         Ok(())
     }
 
-    pub fn send_cmdval(&mut self, channel: u8, value: f64) -> Result<(), Box<dyn std::error::Error>> {
+    pub fn send_cmdval(&mut self, channel: u8, value: f64) -> Result<()> {
         self.send_digitalservo_set_value(channel, "cmdval", &[value])
     }
 
-    pub fn send_cmdarray(&mut self, channel: u8, value: &[f64]) -> Result<(), Box<dyn std::error::Error>> {
+    pub fn send_cmdarray(&mut self, channel: u8, value: &[f64]) -> Result<()> {
         self.send_digitalservo_set_value(channel, "cmdarray", value)
     }
 
 
-    pub fn get_vector_response(&mut self, channel: u8, key: &str) -> Option<Vec<DigitalServoPrimitiveData>> {
-
-        let ret = match self.send_digitalservo_get_value(channel, key) {
-            Ok(ret) => ret,
-            Err(_) => return None,
-        };
-
-        match ret.last() {
-            Some(data) => Some(data.data.value.clone()),
-            None => return None,
+    /// It returns `None` when a child node did not reply.
+    pub fn get_vector_response(&mut self, channel: u8, key: &str) -> Result<Option<Vec<DigitalServoPrimitiveData>>> {
+        match self.send_digitalservo_get_value(channel, key) {
+            Ok(mut ret) => Ok(ret.pop().map(|x| x.data.value)),
+            Err(Error::Timeout { .. }) => Ok(None),
+            Err(err) => Err(err),
         }
     }
 
-    pub fn get_scalar_response<T: TryFrom<DigitalServoPrimitiveData>>(&mut self, channel: u8, key: &str) -> Result<Option<T>, Box<dyn std::error::Error>> {
-
-        let res = match self.get_vector_response(channel, key) {
-            Some(data) => data,
-            None => return Ok(None)
-        };
-
-        let data = match res.get(0) {
-            Some(data) => data,
-            None => return Ok(None)
-        };
-
-        match T::try_from(data.clone()) {
-            Ok(ret) => Ok(Some(ret)),
-            Err(_e) => Err("Type Not Mismatch".into())
-        }
+    /// It returns `None` when a child node did not reply.
+    pub fn get_scalar_response<T: TryFrom<DigitalServoPrimitiveData>>(&mut self, channel: u8, key: &str) -> Result<Option<T>> {
+        first_as(self.get_vector_response(channel, key)?)
     }
 
-    pub fn get_scalar_response_from_buffer<T: TryFrom<DigitalServoPrimitiveData>>(&mut self, channel: u8, key: &str) -> Result<Option<T>, Box<dyn std::error::Error>> {
-        let data = match self.get_key_value(Some(key), Some(channel))? {
-            Some(data) => data,
-            None => return Ok(None)
-        };
-
-        let last_data = match data.last() {
-            Some(data) => data.data.clone().value,
-            None => return Ok(None)
-        };
-
-        let scalar = match last_data.get(0) {
-            Some(data) => data.clone(),
-            None => return Ok(None)
-        };
-
-        match T::try_from(scalar) {
-            Ok(data) => Ok(Some(data)),
-            Err(_) => Err("Type Not Mismatch".into())
-        }
-
+    /// It returns `None` when no data has been received. It neither sends a request nor waits for data.
+    pub fn get_scalar_response_from_buffer<T: TryFrom<DigitalServoPrimitiveData>>(&mut self, channel: u8, key: &str) -> Result<Option<T>> {
+        let last = self.get_key_value(Some(key), Some(channel))?.and_then(|mut x| x.pop());
+        first_as(last.map(|x| x.data.value))
     }
 
+}
+
+fn first_as<T: TryFrom<DigitalServoPrimitiveData>>(value: Option<Vec<DigitalServoPrimitiveData>>) -> Result<Option<T>> {
+    match value.and_then(|x| x.into_iter().next()) {
+        Some(x) => T::try_from(x).map(Some).map_err(|_| Error::TypeMismatch),
+        None => Ok(None),
+    }
 }
