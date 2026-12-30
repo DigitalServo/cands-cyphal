@@ -17,13 +17,13 @@ async = ["drvcan_v2", "tokio/sync"]
 
 [dependencies]
 tokio = { version = "1.46.1", features = ["time"] }
-cands_interface = { version = "0.2.0", path = "../cands_interface" }
-cands_presentation = { version = "0.1.7", path = "../cands_presentation" }
-cands_transport = { version = "0.2.0", path = "../cands_transport" }
+cands_interface = { version = "0.2.0" }
+cands_presentation = { version = "0.1.7" }
+cands_transport = { version = "0.2.0" }
 
 [dev-dependencies]
 tokio = { version = "1.46.1", features = ["rt", "macros"] }
-cands_interface = { version = "0.2.0", path = "../cands_interface", features = ["simulator"] }
+cands_interface = { version = "0.2.0", features = ["simulator"] }
 
 # Tests with an actual servo. See tests/hardware/main.rs.
 [[test]]
